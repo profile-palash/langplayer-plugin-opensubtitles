@@ -67,6 +67,16 @@ class FakeOpenSubtitles(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+        elif self.path == "/api/v1/download" and body.get("file_id") == 43:
+            self._json(
+                406,
+                {
+                    "message": "You have downloaded your allowed 20 subtitles for 24h",
+                    "remaining": 0,
+                    "requests": 20,
+                    "reset_time_utc": "2026-12-31T23:59:59.999Z",
+                },
+            )
         else:
             self._json(404, {"message": "not found"})
 
@@ -81,6 +91,19 @@ class FakeOpenSubtitles(BaseHTTPRequestHandler):
                 {
                     "link": f"http://127.0.0.1:{port}/files/movie.srt.gz",
                     "file_name": "Movie 2020.srt",
+                    "requests": 3,
+                    "remaining": 17,
+                    "reset_time_utc": "2026-12-31T23:59:59.999Z",
+                },
+            )
+        elif self.path == "/api/v1/download" and body.get("file_id") == 43:
+            self._json(
+                406,
+                {
+                    "message": "You have downloaded your allowed 20 subtitles for 24h",
+                    "remaining": 0,
+                    "requests": 20,
+                    "reset_time_utc": "2026-12-31T23:59:59.999Z",
                 },
             )
         else:
@@ -136,7 +159,7 @@ class OpenSubtitlesPluginTest(unittest.TestCase):
         self.assertTrue(key)
         self.assertIn("LangPlayer", agent)
 
-    def test_own_api_key_replaces_app_key(self):
+    def test_stored_own_api_key_is_ignored(self):
         self.run_plugin(
             {
                 "action": "search",
@@ -145,7 +168,9 @@ class OpenSubtitlesPluginTest(unittest.TestCase):
                 "settings": {"apiKey": "my-own-key"},
             }
         )
-        self.assertEqual(FakeOpenSubtitles.seen[-1][1], "my-own-key")
+        sent_key = FakeOpenSubtitles.seen[-1][1]
+        self.assertTrue(sent_key)
+        self.assertNotEqual(sent_key, "my-own-key")
 
     def test_quota_and_bad_key_are_plain(self):
         reply = self.run_plugin({"action": "search", "query": "quota", "language": "en"})
@@ -168,6 +193,27 @@ class OpenSubtitlesPluginTest(unittest.TestCase):
         self.assertEqual(reply["name"], "Movie 2020.srt")
         self.assertIn("Hello there", reply["text"])
 
+    def test_download_reports_remaining_quota(self):
+        reply = self.run_plugin({"action": "download", "id": "42", "name": "Movie 2020.srt"})
+        self.assertTrue(reply["ok"])
+        self.assertEqual(reply["quota"]["remaining"], 17)
+        self.assertEqual(reply["quota"]["used"], 3)
+        self.assertIn("2026-12-31", reply["quota"]["resetTimeUtc"])
+
+    def test_quota_refusal_is_plain_and_carries_counter(self):
+        reply = self.run_plugin({"action": "download", "id": "43", "name": "Movie 2020.srt"})
+        self.assertFalse(reply["ok"])
+        self.assertIn("daily download limit", reply["message"].lower())
+        self.assertIn("0 downloads left", reply["message"])
+        self.assertIn("searching still works", reply["message"].lower())
+        self.assertEqual(reply["quota"]["remaining"], 0)
+
+    def test_connection_uses_no_download(self):
+        reply = self.run_plugin({"action": "test"})
+        self.assertTrue(reply["ok"])
+        self.assertIn("Connected", reply["message"])
+        self.assertNotIn("quota", reply)
+
     def test_download_bad_id(self):
         reply = self.run_plugin({"action": "download", "id": "nope", "name": "x.srt"})
         self.assertFalse(reply["ok"])
@@ -181,9 +227,7 @@ class OpenSubtitlesPluginTest(unittest.TestCase):
         manifest = json.loads((ROOT / "plugin.json").read_text())
         self.assertEqual(manifest["type"], "subtitle-search")
         self.assertEqual(manifest["hosts"], [])
-        self.assertEqual(manifest["settings"][0]["key"], "apiKey")
-        self.assertEqual(manifest["settings"][0]["type"], "password")
-        self.assertEqual(manifest["settings"][0]["default"], "")
+        self.assertEqual(manifest["settings"], [])
 
 
 if __name__ == "__main__":

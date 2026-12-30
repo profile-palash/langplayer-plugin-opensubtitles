@@ -6,10 +6,9 @@ stdout, then this program exits -- nothing stays running and no memory
 is used while you watch:
 
     {"action": "setup"}
-    {"action": "search", "query": "Movie 2020", "language": "en",
-     "settings": {"apiKey": ""}}
-    {"action": "download", "id": "12345", "name": "Movie 2020.srt",
-     "settings": {"apiKey": ""}}
+    {"action": "search", "query": "Movie 2020", "language": "en"}
+    {"action": "download", "id": "12345", "name": "Movie 2020.srt"}
+    {"action": "test"}
 
 Search asks the OpenSubtitles.com REST API for subtitles matching the
 title and language; download fetches the chosen subtitle file and
@@ -17,11 +16,10 @@ returns its text. LangPlayer validates and parses the text itself and
 applies it to the player -- this add-on never touches the video, the
 saved words, or any file on this computer.
 
-The API key setting is optional: leave it empty to use LangPlayer's
-own app key (OpenSubtitles issues one key per application, not per
-user), or paste your own key to use your own quota. The key is stored
-by LangPlayer on this computer only, shown masked, and never included
-in backup archives.
+No key is asked from the user. This add-on always uses LangPlayer's
+included app key (OpenSubtitles issues one key per application, not
+per user), so its daily download limit is shared by LangPlayer users.
+Any key stored by an older version is ignored.
 
 Replies: {"ok": true, ...} or, on failure,
 {"ok": false, "error": "<plain-language text>", "message": "<same>"}.
@@ -38,10 +36,10 @@ import urllib.request
 API_BASE = "https://api.opensubtitles.com"
 # LangPlayer's app consumer key (one key per application, not per
 # user). It moved here from the LangPlayer core in issue #141 so a
-# key or API change needs only an add-on update. A user's own key in
-# this add-on's settings replaces it.
+# key or API change needs only an add-on update. Users are never
+# asked for a key; a key stored by an older version is ignored.
 APP_API_KEY = "eEGp9oF6tgzZRG4pi8Bw748WHWXvSltO"
-USER_AGENT = "LangPlayer OpenSubtitles add-on v1.0.0"
+USER_AGENT = "LangPlayer OpenSubtitles add-on v1.1.0"
 TIMEOUT_SECONDS = 20
 MAX_RESULTS = 100
 # Subtitle text is small; refuse anything huge before returning it.
@@ -49,7 +47,16 @@ MAX_SUBTITLE_BYTES = 4 * 1024 * 1024
 
 
 class SubtitleError(Exception):
-    """A failure whose text is plain language and safe to show the user."""
+    """A failure whose text is plain language and safe to show the user.
+
+    quota, when known, is {"remaining": int, "used": int,
+    "resetTimeUtc": str} from OpenSubtitles' download answer, so
+    LangPlayer can show the remaining-downloads counter even on a
+    quota refusal (#165)."""
+
+    def __init__(self, message, quota=None):
+        super().__init__(message)
+        self.quota = quota
 
 
 def _settings(request):
@@ -57,10 +64,6 @@ def _settings(request):
     return settings if isinstance(settings, dict) else {}
 
 
-def _api_key(settings):
-    key = settings.get("apiKey")
-    key = key.strip() if isinstance(key, str) else ""
-    return key or APP_API_KEY
 
 
 def _base_url(settings):
@@ -69,6 +72,39 @@ def _base_url(settings):
     base = settings.get("baseUrl")
     base = base.strip().rstrip("/") if isinstance(base, str) else ""
     return base or API_BASE
+
+
+def _quota(answer):
+    """Remaining-downloads counter from a download answer (#165).
+
+    OpenSubtitles only reports it there (and on the 406 refusal):
+    {"remaining": 99, "requests": 1, "reset_time_utc": "..."}.
+    Returns None when the answer carries no usable counter."""
+    if not isinstance(answer, dict):
+        return None
+    try:
+        remaining = int(answer.get("remaining"))
+    except (TypeError, ValueError):
+        return None
+    try:
+        used = int(answer.get("requests") or 0)
+    except (TypeError, ValueError):
+        used = 0
+    return {
+        "remaining": max(0, remaining),
+        "used": max(0, used),
+        "resetTimeUtc": str(answer.get("reset_time_utc") or "")[:40],
+    }
+
+
+def _quota_message(quota):
+    reset = (quota or {}).get("resetTimeUtc") or ""
+    when = f" It resets at {reset}." if reset else " It resets tomorrow."
+    return (
+        "OpenSubtitles daily download limit reached: 0 downloads left "
+        f"today.{when} Searching still works; try downloading again "
+        "after the reset."
+    )
 
 
 def _request(settings, path, query=None, body=None):
@@ -80,7 +116,7 @@ def _request(settings, path, query=None, body=None):
             url += "?" + urllib.parse.urlencode(items)
     data = json.dumps(body).encode("utf-8") if body is not None else None
     request = urllib.request.Request(url, data=data)
-    request.add_header("Api-Key", _api_key(settings))
+    request.add_header("Api-Key", APP_API_KEY)
     request.add_header("Accept", "application/json")
     request.add_header("User-Agent", USER_AGENT)
     if data is not None:
@@ -90,19 +126,25 @@ def _request(settings, path, query=None, body=None):
             return reply.read()
     except urllib.error.HTTPError as error:
         message = ""
+        answer = {}
         try:
-            message = json.loads(error.read().decode("utf-8", "replace")).get("message", "")
+            answer = json.loads(error.read().decode("utf-8", "replace"))
+            message = answer.get("message", "") if isinstance(answer, dict) else ""
         except Exception:
             pass
+        if error.code == 406:
+            # Daily download quota used up (#165): name it plainly so
+            # it never looks like broken search, and carry the counter.
+            quota = _quota(answer) or {"remaining": 0, "used": 0, "resetTimeUtc": ""}
+            raise SubtitleError(_quota_message(quota), quota=quota) from error
         if error.code in (401, 403):
             raise SubtitleError(
-                "OpenSubtitles refused the request. The daily limit may be "
-                "reached, or the API key in this add-on's settings is wrong."
+                "OpenSubtitles refused the request. The shared daily limit "
+                "may be reached, or LangPlayer's included key needs an update."
             ) from error
         if error.code == 429:
             raise SubtitleError(
-                "OpenSubtitles limit reached for now. Try again later, or "
-                "add your own API key in this add-on's settings."
+                "OpenSubtitles limit reached for now. Try again later."
             ) from error
         raise SubtitleError(message or "OpenSubtitles could not answer. Try again.") from error
     except (urllib.error.URLError, TimeoutError, OSError) as error:
@@ -202,7 +244,11 @@ def download(request):
     text = _decode(body)
     if not text.strip():
         raise SubtitleError("No subtitles found in the downloaded file.")
-    return {"ok": True, "name": str(name), "text": text}
+    reply = {"ok": True, "name": str(name), "text": text}
+    quota = _quota(answer)
+    if quota:
+        reply["quota"] = quota
+    return reply
 
 
 def _decode(body):
@@ -219,6 +265,17 @@ def _decode(body):
         return body.decode("cp1252", "replace")
 
 
+def test_connection(request):
+    """Check the connection and included key without using a download
+    (#165): one small search. The remaining-downloads counter is
+    only reported by OpenSubtitles on download answers, so a test
+    cannot refresh it; LangPlayer keeps showing the last known
+    counter beside this test."""
+    settings = _settings(request)
+    _request_json(settings, "/api/v1/subtitles", query={"query": "test", "languages": "en"})
+    return {"ok": True, "message": "Connected to OpenSubtitles."}
+
+
 def main():
     try:
         request = json.load(sys.stdin)
@@ -232,10 +289,14 @@ def main():
             reply = search(request)
         elif action == "download":
             reply = download(request)
+        elif action == "test":
+            reply = test_connection(request)
         else:
             raise SubtitleError("Unknown request.")
     except SubtitleError as error:
         reply = {"ok": False, "error": str(error), "message": str(error)}
+        if error.quota:
+            reply["quota"] = error.quota
     sys.stdout.write(json.dumps(reply) + "\n")
 
 
