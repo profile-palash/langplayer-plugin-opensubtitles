@@ -14,11 +14,11 @@ works, with or without this add-on.
 
 ## Settings
 
-- **OpenSubtitles API key (optional)** — leave empty to use
-  LangPlayer's own app key. If you hit the daily limit, you can get
-  your own free key from OpenSubtitles and paste it here to use your
-  own limit. The key is stored on your computer only, shown masked,
-  and never included in LangPlayer backup archives.
+No key is asked from you. LangPlayer's included OpenSubtitles key is
+always used, so the daily download limit is shared by LangPlayer
+users. In **All settings → Installed plugins** you can test the
+connection and see how many downloads were left after your last
+subtitle download.
 
 ## Privacy
 
@@ -36,8 +36,9 @@ on stdout (contract in the LangPlayer desktop repo, `docs/PLUGINS.md`,
 
 ```json
 {"action": "setup"}
-{"action": "search", "query": "Movie 2020", "language": "en", "settings": {"apiKey": ""}}
-{"action": "download", "id": "12345", "name": "Movie 2020.srt", "settings": {"apiKey": ""}}
+{"action": "search", "query": "Movie 2020", "language": "en"}
+{"action": "download", "id": "12345", "name": "Movie 2020.srt"}
+{"action": "test"}
 ```
 
 Search replies `{"ok": true, "results": [{"id", "name", "language",

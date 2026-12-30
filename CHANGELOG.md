@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0 - 2026-12-31
+
+- Remaining-downloads counter (desktop issue #165): download answers
+  carry OpenSubtitles' remaining/used/reset counter for LangPlayer's
+  Installed plugins settings, a daily-limit refusal (HTTP 406) says so
+  plainly with the reset time instead of looking like broken search,
+  and a test action checks the connection without using a download.
+- No API key is asked from the user: the optional own-key setting is
+  removed, LangPlayer's included key is always used (so the daily
+  download limit is shared), and any key stored by an older version
+  is ignored.
+
 ## 1.0.0 - 2026-12-30
 
 - First release: OpenSubtitles add-on for LangPlayer (plugin type
