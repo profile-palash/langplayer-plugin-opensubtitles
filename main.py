@@ -39,7 +39,7 @@ API_BASE = "https://api.opensubtitles.com"
 # key or API change needs only an add-on update. Users are never
 # asked for a key; a key stored by an older version is ignored.
 APP_API_KEY = "eEGp9oF6tgzZRG4pi8Bw748WHWXvSltO"
-USER_AGENT = "LangPlayer OpenSubtitles add-on v1.1.0"
+USER_AGENT = "LangPlayer OpenSubtitles add-on v1.1.1"
 TIMEOUT_SECONDS = 20
 MAX_RESULTS = 100
 # Subtitle text is small; refuse anything huge before returning it.
